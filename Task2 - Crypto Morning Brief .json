@@ -1,0 +1,290 @@
+{
+  "name": "Task2 - Crypto Morning Brief (Fixed)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours"
+            }
+          ]
+        }
+      },
+      "id": "c77eaec0-6c18-4eab-9683-986c60ca8e53",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -1328,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=10&page=1&sparkline=false",
+        "options": {}
+      },
+      "id": "39a07111-a2eb-4837-aa21-f7ff3b13f950",
+      "name": "Fetch Top 10 Cryptos",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        -1104,
+        128
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// CoinGecko returns an array inside items[0].json\nlet coins = [];\n\nif (Array.isArray(items[0].json)) {\n  coins = items[0].json;\n} else {\n  coins = items.map(i => i.json);\n}\n\n// Take top 5\nconst top5 = coins.slice(0, 5);\n\nconst result = top5.map((coin, index) => {\n  const change = Number(coin.price_change_percentage_24h) || 0;\n  const arrow = change > 0 ? '📈' : change < 0 ? '📉' : '➡️';\n  return {\n    rank: index + 1,\n    id: String(coin.id),\n    name: String(coin.name),\n    symbol: String(coin.symbol).toUpperCase(),\n    price_formatted: '$' + Number(coin.current_price).toLocaleString(),\n    change_24h: change,\n    change_formatted: arrow + ' ' + change.toFixed(2) + '%',\n    market_cap_b: (Number(coin.market_cap) / 1e9).toFixed(2) + 'B'\n  };\n});\n\n// Store all 5 in a single item so next node gets everything\nreturn [{ json: { top5: result, topCoinId: result[0].id } }];"
+      },
+      "id": "bd451da3-cccb-4741-8bec-08e2a82fb945",
+      "name": "Filter and Format Top 5",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -880,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://api.coingecko.com/api/v3/coins/bitcoin",
+        "options": {}
+      },
+      "id": "2c8bec6c-a36f-45e0-97ec-e7c4dcab4ce0",
+      "name": "Enrich Bitcoin Details",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        -656,
+        128
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get bitcoin detail from this node\nconst coinData = items[0].json;\n\n// Get top5 list passed from earlier - we use $('Filter and Format Top 5').first().json\nlet top5 = [];\nlet change24h = 0;\n\ntry {\n  const prev = $('Filter and Format Top 5').first().json;\n  top5 = prev.top5 || [];\n  change24h = top5.length > 0 ? Number(top5[0].change_24h) : 0;\n} catch(e) {\n  change24h = coinData.market_data ? Number(coinData.market_data.price_change_percentage_24h) : 0;\n}\n\nconst ath = coinData.market_data ? coinData.market_data.ath.usd : 0;\nconst currentPrice = coinData.market_data ? coinData.market_data.current_price.usd : 0;\nconst desc = coinData.description && coinData.description.en\n  ? coinData.description.en.replace(/<[^>]*>/g, '').split('.')[0] + '.'\n  : 'Digital currency.';\n\n// Build the top5 list as a string for Discord\nlet top5Text = '';\nif (top5.length > 0) {\n  top5Text = top5.map(c => `${c.rank}. **${c.name}** (${c.symbol}) — ${c.price_formatted} | ${c.change_formatted}`).join('\\n');\n} else {\n  top5Text = 'Data not available';\n}\n\nreturn [{\n  json: {\n    change_24h: change24h,\n    name: coinData.name || 'Bitcoin',\n    symbol: coinData.symbol ? coinData.symbol.toUpperCase() : 'BTC',\n    current_price: '$' + currentPrice.toLocaleString(),\n    ath: '$' + ath.toLocaleString(),\n    description: desc.substring(0, 150),\n    top5Text: top5Text\n  }\n}];"
+      },
+      "id": "76631790-045e-4a53-a334-dda8f05e4c5d",
+      "name": "Extract Coin Detail",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -448,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "cond-001",
+              "leftValue": "={{ $json.change_24h }}",
+              "rightValue": 5,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "921ef08a-02b6-4f5c-bbe7-24a844d45d5a",
+      "name": "Price Change Above 5 Percent",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -224,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://discord.com/api/webhooks/1510969814187905106/LDBeDo3bg3wsfF3w-iuM_v28ZJyuKXIOY1SVuFhy6Bmo-i_27zRWhzy-kpvuFuX53Lc-",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {}
+          ]
+        },
+        "options": {}
+      },
+      "id": "359a16f3-8766-49c2-b552-db0e6cad5f52",
+      "name": "Send Alert to Discord",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        0,
+        0
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://discord.com/api/webhooks/1510969814187905106/LDBeDo3bg3wsfF3w-iuM_v28ZJyuKXIOY1SVuFhy6Bmo-i_27zRWhzy-kpvuFuX53Lc-",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "=content",
+              "value": "=📊 **Crypto Morning Brief**  **Top 5 Cryptocurrencies Today:**  1. {{ $('Filter and Format Top 5').first().json.top5[0].name }} ({{ $('Filter and Format Top 5').first().json.top5[0].symbol }}) — {{ $('Filter and Format Top 5').first().json.top5[0].price_formatted }} | {{ $('Filter and Format Top 5').first().json.top5[0].change_formatted }}  2. {{ $('Filter and Format Top 5').first().json.top5[1].name }} ({{ $('Filter and Format Top 5').first().json.top5[1].symbol }}) — {{ $('Filter and Format Top 5').first().json.top5[1].price_formatted }} | {{ $('Filter and Format Top 5').first().json.top5[1].change_formatted }}  3. {{ $('Filter and Format Top 5').first().json.top5[2].name }} ({{ $('Filter and Format Top 5').first().json.top5[2].symbol }}) — {{ $('Filter and Format Top 5').first().json.top5[2].price_formatted }} | {{ $('Filter and Format Top 5').first().json.top5[2].change_formatted }}  4. {{ $('Filter and Format Top 5').first().json.top5[3].name }} ({{ $('Filter and Format Top 5').first().json.top5[3].symbol }}) — {{ $('Filter and Format Top 5').first().json.top5[3].price_formatted }} | {{ $('Filter and Format Top 5').first().json.top5[3].change_formatted }}  5. {{ $('Filter and Format Top 5').first().json.top5[4].name }} ({{ $('Filter and Format Top 5').first().json.top5[4].symbol }}) — {{ $('Filter and Format Top 5').first().json.top5[4].price_formatted }} | {{ $('Filter and Format Top 5').first().json.top5[4].change_formatted }}  🔍 **Bitcoin Spotlight** 💰 Price: {{ $('Extract Coin Detail').first().json.current_price }} 🏆 All Time High: {{ $('Extract Coin Detail').first().json.ath }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "dde88a5d-46ca-4d1b-b590-76beb3b2c7de",
+      "name": "Send Digest to Discord",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        0,
+        240
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {},
+      "id": "ba35a696-6c8a-4634-a83b-1ae81e4edc87",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1328,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://discord.com/api/webhooks/1510969814187905106/LDBeDo3bg3wsfF3w-iuM_v28ZJyuKXIOY1SVuFhy6Bmo-i_27zRWhzy-kpvuFuX53Lc-",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {}
+          ]
+        },
+        "options": {}
+      },
+      "id": "1cea2d1f-8554-4331-948b-0dbe3ff64d7a",
+      "name": "Send Error to Discord",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        -1104,
+        384
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Fetch Top 10 Cryptos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Top 10 Cryptos": {
+      "main": [
+        [
+          {
+            "node": "Filter and Format Top 5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter and Format Top 5": {
+      "main": [
+        [
+          {
+            "node": "Enrich Bitcoin Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrich Bitcoin Details": {
+      "main": [
+        [
+          {
+            "node": "Extract Coin Detail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Coin Detail": {
+      "main": [
+        [
+          {
+            "node": "Price Change Above 5 Percent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Price Change Above 5 Percent": {
+      "main": [
+        [
+          {
+            "node": "Send Alert to Discord",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Digest to Discord",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Send Error to Discord",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "c9eafa12-e91b-4cbf-8046-4a615d524bd2",
+  "meta": {
+    "instanceId": "c314c67743f9817a08873f61473c511c07a47fb44c28f5bdc980267a40dca860"
+  },
+  "id": "7xw6CpimDtc8zFOa",
+  "tags": []
+}
